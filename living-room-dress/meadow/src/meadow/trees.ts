@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { groundHeight, levelConfig, type LevelId, type TreeObstacle } from './levels'
+import { SEASON_PALETTES, type SeasonId } from './look/lookConfig'
 import { blobShadow, clay, felt, oakWood, snowTrim } from './materials'
 
 function canopy(parent: THREE.Group, s: number) {
@@ -7,6 +8,7 @@ function canopy(parent: THREE.Group, s: number) {
   const crownMid = felt(0x82a564, 0x6f9253, 2, 0.042)
   const crownLow = felt(0x6c8f52, 0x5c7d44, 2, 0.04)
   const mats = [crownMid, crownTop, crownLow]
+  const roles = ['treeMid', 'treeTop', 'treeLow']
 
   const blobs: [number, number, number, number, number][] = [
     [0, 1.0, 0, 0.62, 0],
@@ -21,9 +23,8 @@ function canopy(parent: THREE.Group, s: number) {
       new THREE.SphereGeometry(r * s, 20, 16),
       mats[ci % mats.length],
     )
+    leaf.userData.seasonRole = roles[ci % roles.length]
     leaf.position.set(x * s, y * s, z * s)
-    leaf.castShadow = true
-    leaf.receiveShadow = true
     parent.add(leaf)
   }
 
@@ -31,9 +32,9 @@ function canopy(parent: THREE.Group, s: number) {
     new THREE.SphereGeometry(0.41 * s, 16, 12),
     snowTrim(0xfffdf8, 0xeef4f6, 1),
   )
+  snowCap.userData.seasonRole = 'snowCap'
   snowCap.scale.set(1.06, 0.44, 1.04)
   snowCap.position.set(0.04 * s, 1.54 * s, 0.06 * s)
-  snowCap.castShadow = true
   parent.add(snowCap)
 
   const budMat = clay(0xfff8e6, 0.82)
@@ -44,6 +45,7 @@ function canopy(parent: THREE.Group, s: number) {
   ]
   for (const [bx, by, bz] of budPositions) {
     const bud = new THREE.Mesh(new THREE.SphereGeometry(0.058 * s, 8, 6), budMat)
+    bud.userData.seasonRole = 'flowerA'
     bud.position.set(bx * s, by * s, bz * s)
     parent.add(bud)
   }
@@ -58,8 +60,6 @@ function tree(spec: TreeObstacle, level: LevelId, idx: number): THREE.Group {
     oakWood(0x9b6e45, 1),
   )
   trunk.position.y = 0.3 * s
-  trunk.castShadow = true
-  trunk.receiveShadow = true
   g.add(trunk)
 
   const crownPivot = new THREE.Group()
@@ -76,11 +76,32 @@ function tree(spec: TreeObstacle, level: LevelId, idx: number): THREE.Group {
 }
 
 /** Strictly spawns trees from levelConfig(level).trees (Level 1 has 0 trees!). */
-export function createTrees(level: LevelId = 1): THREE.Group {
+export function createTrees(level: LevelId = 1, season: SeasonId = 'summer'): THREE.Group {
   const root = new THREE.Group()
   const specs = levelConfig(level).trees
   specs.forEach((spec, idx) => root.add(tree(spec, level, idx)))
+  setTreesSeason(root, season)
   return root
+}
+
+export function setTreesSeason(root: THREE.Group | null, season: SeasonId) {
+  if (!root) return
+  const pal = SEASON_PALETTES[season]
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    const role = mesh.userData?.seasonRole
+    if (!role) return
+    if (role === 'snowCap') {
+      mesh.visible = pal.showSnowCap
+      return
+    }
+    const mat = mesh.material as any
+    if (!mat?.color?.setHex) return
+    if (role === 'treeTop') mat.color.setHex(pal.treeTop)
+    else if (role === 'treeMid') mat.color.setHex(pal.treeMid)
+    else if (role === 'treeLow') mat.color.setHex(pal.treeLow)
+    else if (role === 'flowerA') mat.color.setHex(pal.flowerA)
+  })
 }
 
 export function stepTrees(root: THREE.Group | null, t: number) {

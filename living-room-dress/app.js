@@ -47,6 +47,7 @@
       lamp: [595, 195, 200, 300],
       bookshelf: [920, 415, 430, 505],
       deskMirror: [1815, 685, 390, 440],
+      outdoorWindow: [1640, 65, 1020, 460],
       sleepPet: [250, 620, 760, 740]
     }
   };
@@ -473,6 +474,7 @@
   const hitBedLampEl = $("hit-bed-lamp");
   const hitBookshelfEl = $("hit-bookshelf");
   const hitDeskMirrorEl = $("hit-desk-mirror");
+  const hitWindowOutdoorEl = $("hit-window-outdoor");
   const hitCatClockEl = $("hit-cat-clock");
   const hitSleepPetEl = $("hit-sleep-pet");
 
@@ -3675,11 +3677,13 @@
     layoutScenePropsAndHotspots();
     if (!postcardMeta) return false;
     try {
-      const artUrl = await composeCleanIllustrationUrl(
-        postcardMeta.petId,
-        postcardMeta.setId,
-        postcardMeta.sceneId
-      );
+      const artUrl = postcardMeta.snapshotDataUrl
+        ? postcardMeta.snapshotDataUrl
+        : await composeCleanIllustrationUrl(
+            postcardMeta.petId,
+            postcardMeta.setId,
+            postcardMeta.sceneId
+          );
       if (!artUrl || reqId !== wallPolaroidReqId) return false;
       const ok = Loader && typeof Loader.loadImageReady === "function"
         ? await Loader.loadImageReady(artUrl)
@@ -3732,10 +3736,17 @@
     hitBedLampEl.hidden = !showModHits;
     hitBookshelfEl.hidden = !showModHits;
     hitDeskMirrorEl.hidden = !(showModHits && state.roomState === "free_stand");
+    if (hitWindowOutdoorEl) {
+      hitWindowOutdoorEl.hidden = !showModHits;
+    }
     if (showModHits) {
       panoToBoxStyle(hitBedLampEl, cfg.hotspots.lamp[0], cfg.hotspots.lamp[1], cfg.hotspots.lamp[2], cfg.hotspots.lamp[3], "top-left");
       panoToBoxStyle(hitBookshelfEl, cfg.hotspots.bookshelf[0], cfg.hotspots.bookshelf[1], cfg.hotspots.bookshelf[2], cfg.hotspots.bookshelf[3], "top-left");
       panoToBoxStyle(hitDeskMirrorEl, cfg.hotspots.deskMirror[0], cfg.hotspots.deskMirror[1], cfg.hotspots.deskMirror[2], cfg.hotspots.deskMirror[3], "top-left");
+      if (hitWindowOutdoorEl && cfg.hotspots.outdoorWindow) {
+        const ow = cfg.hotspots.outdoorWindow;
+        panoToBoxStyle(hitWindowOutdoorEl, ow[0], ow[1], ow[2], ow[3], "top-left");
+      }
     }
     if (hitSleepPetEl) {
       const showSleepPatHit = isPetSleepingNow() && !isFittingOpen && !wakeAnimBusy;
@@ -3877,6 +3888,29 @@
       if (!isFittingOpen && !isPetSleepingNow()) enterFittingRoom();
     }, REDUCED_MOTION ? 0 : 210);
   });
+  if (hitWindowOutdoorEl) {
+    let windowPushBusy = false;
+    hitWindowOutdoorEl.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (mousePan && mousePan.moved) return;
+      if (windowPushBusy) return;
+      const meadowAct = ACTIVITIES.find((a) => a.id === "danbaobao-meadow");
+      if (!meadowAct) return;
+      sfx.tap();
+      windowPushBusy = true;
+      appEl.classList.add("is-window-push");
+      setTimeout(() => {
+        appEl.classList.remove("is-window-push");
+        windowPushBusy = false;
+        openActivityPlayer(meadowAct, {
+          pet: state.petId,
+          set: state.savedSet[state.petId] || "base",
+          period: state.period || "day",
+          mode: "roam"
+        });
+      }, REDUCED_MOTION ? 0 : 240);
+    });
+  }
   foldedOutfitPropEl.addEventListener("click", (ev) => {
     ev.stopPropagation(); sfx.tap();
     const name = getSetName(state.petId, state.savedSet[state.petId]) || "外套";
@@ -4853,14 +4887,20 @@
       keepsakeEmptyEl.hidden = list.length > 0;
       list.forEach((pc) => {
         const sc = scenes.find((s) => s.id === pc.sceneId) || scenes[0];
+        const label = pc.title || sc.label;
         const cell = document.createElement("button");
         cell.type = "button";
         cell.className = "keepsake-cell keepsake-cell--postcard";
-        cell.innerHTML = `<div class="keepsake-cell__media"><img alt="${sc.label}" /></div><div class="keepsake-cell__label">${sc.label}</div>`;
-        composeCleanIllustrationUrl(pc.petId, pc.setId, pc.sceneId).then((url) => {
+        cell.innerHTML = `<div class="keepsake-cell__media"><img alt="${label}" /></div><div class="keepsake-cell__label">${label}</div>`;
+        if (pc.snapshotDataUrl) {
           const im = cell.querySelector("img");
-          if (im) im.src = url;
-        });
+          if (im) im.src = pc.snapshotDataUrl;
+        } else {
+          composeCleanIllustrationUrl(pc.petId, pc.setId, pc.sceneId).then((url) => {
+            const im = cell.querySelector("img");
+            if (im) im.src = url;
+          });
+        }
         cell.addEventListener("click", () => { sfx.tap(); openDetailView("postcard", pc); });
         keepsakeGridEl.appendChild(cell);
       });
@@ -4918,10 +4958,12 @@
       const sc = scenes.find((s) => s.id === item.sceneId) || scenes[0];
       const outfitName = getSetName(item.petId, item.setId) || "原生毛绒";
       detailNavTitleEl.textContent = "明信片";
-      detailHeroImgEl.src = await composeCleanIllustrationUrl(item.petId, item.setId, item.sceneId);
-      detailTitleEl.textContent = sc.label;
-      detailBadgeEl.textContent = `身穿 · ${outfitName}`;
-      detailStoryEl.textContent = sc.copy[item.petId];
+      detailHeroImgEl.src = item.snapshotDataUrl
+        ? item.snapshotDataUrl
+        : await composeCleanIllustrationUrl(item.petId, item.setId, item.sceneId);
+      detailTitleEl.textContent = item.title || sc.label;
+      detailBadgeEl.textContent = item.snapshotDataUrl ? "蛋宝宝牧场 · 实景绘本" : `身穿 · ${outfitName}`;
+      detailStoryEl.textContent = item.text || sc.copy[item.petId];
       detailDateEl.textContent = item.dateText || "";
       detailDownloadWrapEl.hidden = false;
     }
@@ -6293,6 +6335,12 @@
         closeActivityModal();
         if (target.native) {
           openNativeMinigame(target.id);
+        } else if (target.id === "danbaobao-meadow") {
+          openActivityPlayer(target, {
+            pet: state.petId,
+            set: state.savedSet[state.petId] || "base",
+            period: state.period || "day"
+          });
         } else {
           openActivityPlayer(target);
         }
@@ -6370,6 +6418,24 @@
       showSceneFeedback("伙伴已把你说的小事记在心里 ✦", "system");
     } else if (data.type === "eggbabe:meadow-complete") {
       syncFromExternalStoreUpdate();
+    } else if (data.type === "eggbabe:meadow-postcard" && data.postcard) {
+      const pc = data.postcard;
+      if (!state.postcards.some((p) => p && p.id === pc.id)) {
+        state.postcards.unshift(pc);
+        state.postcards = state.postcards.slice(0, 60);
+      }
+      state.unreadMail = true;
+      tbAlbumDotEl.hidden = false;
+      persistState();
+      loadWallPolaroidArt(pc);
+      renderContextEntry();
+      showSceneFeedback("收到牧场手绘明信片，已挂上墙面相框并收入纪念册 📮", "system");
+    } else if (data.type === "eggbabe:meadow-keepsake" && data.keepsakeId) {
+      const unlocked = unlockKeepsake(data.keepsakeId, "meadow_roam");
+      const item = getKeepsakeById(data.keepsakeId);
+      if (unlocked && item) {
+        showSceneFeedback(`在牧场拾取了「${item.name}」，已摆进室内多宝格 ✨`, "system");
+      }
     } else if (data.type === "eggbabe:meadow-nav") {
       closeActivityPlayer();
       showSceneFeedback("从蛋宝宝牧场回来啦 ✦", "system");

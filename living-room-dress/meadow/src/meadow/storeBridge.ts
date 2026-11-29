@@ -1,11 +1,15 @@
+import type { TimeOfDay } from './look/lookConfig'
+
 export type PetId = 'yutu' | 'koi'
 
 export type HostContext = {
   petId: PetId
   petName: string
   equippedSetId: string
+  flatStandeeUrl: string
   outfitImageUrl: string
   fallbackImageUrl: string
+  timeOfDay: TimeOfDay
   starBalance: number
   sfxOn: boolean
   dailyEarned: number
@@ -83,25 +87,138 @@ function resolveSharedAsset(relPath: string): string {
   return `${getRepoRootPrefix()}${clean}`
 }
 
-function resolveOutfitUrls(petId: PetId, equippedSetId: string): { outfitImageUrl: string; fallbackImageUrl: string } {
+export type FlatOutfitEntry = {
+  id: string
+  label: string
+  url: string
+  closedUrl?: string
+  happyUrl?: string
+}
+
+const FLAT_OUTFIT_DEFS: Record<
+  PetId,
+  { id: string; label: string; rel: string; closedRel?: string; happyRel?: string }[]
+> = {
+  yutu: [
+    {
+      id: 'base',
+      label: '素体',
+      rel: 'assets/shared/png/meadow/yutu_flat_standee.png',
+      closedRel: 'assets/shared/png/meadow/yutu_flat_closed.png',
+      happyRel: 'assets/shared/png/meadow/yutu_flat_happy.png',
+    },
+    {
+      id: 'rain_frog',
+      label: '青蛙雨衣',
+      rel: 'assets/shared/png/meadow/outfits/yutu_flat_rain_frog.png',
+    },
+    {
+      id: 'moyu_fisher',
+      label: '摸鱼钓客',
+      rel: 'assets/shared/png/meadow/outfits/yutu_flat_moyu_fisher.png',
+    },
+    {
+      id: 'ski_goggles',
+      label: '雪镜毛衣',
+      rel: 'assets/shared/png/meadow/outfits/yutu_flat_ski_goggles.png',
+    },
+  ],
+  koi: [
+    {
+      id: 'base',
+      label: '素体',
+      rel: 'assets/shared/png/meadow/koi_flat_standee.png',
+      closedRel: 'assets/shared/png/meadow/koi_flat_closed.png',
+      happyRel: 'assets/shared/png/meadow/koi_flat_happy.png',
+    },
+    {
+      id: 'duck',
+      label: '小黄鸭雨衣',
+      rel: 'assets/shared/png/meadow/outfits/koi_flat_duck.png',
+    },
+    {
+      id: 'sailor',
+      label: '水手帽',
+      rel: 'assets/shared/png/meadow/outfits/koi_flat_sailor.png',
+    },
+    {
+      id: 'dino',
+      label: '小恐龙兜帽',
+      rel: 'assets/shared/png/meadow/outfits/koi_flat_dino.png',
+    },
+  ],
+}
+
+export function getFlatOutfits(petId: PetId): FlatOutfitEntry[] {
+  return FLAT_OUTFIT_DEFS[petId].map((d) => ({
+    id: d.id,
+    label: d.label,
+    url: resolveSharedAsset(d.rel),
+    closedUrl: d.closedRel ? resolveSharedAsset(d.closedRel) : undefined,
+    happyUrl: d.happyRel ? resolveSharedAsset(d.happyRel) : undefined,
+  }))
+}
+
+export function mapIndoorSetToFlatOutfit(petId: PetId, equippedSetId = 'base'): string {
+  const s = String(equippedSetId || '').toLowerCase()
+  if (!s || s === 'base' || s === 'none') return 'base'
+  if (petId === 'yutu') {
+    if (s.includes('frog') || s.includes('rain') || s.includes('duck') || s.includes('green')) {
+      return 'rain_frog'
+    }
+    if (s.includes('fish') || s.includes('moyu') || s.includes('bucket') || s.includes('camp') || s.includes('tea')) {
+      return 'moyu_fisher'
+    }
+    if (s.includes('ski') || s.includes('winter') || s.includes('snow') || s.includes('scarf') || s.includes('knit') || s.includes('sweater')) {
+      return 'ski_goggles'
+    }
+    return 'base'
+  }
+  if (s.includes('duck') || s.includes('rain') || s.includes('yellow')) return 'duck'
+  if (s.includes('sailor') || s.includes('sea') || s.includes('boat') || s.includes('captain') || s.includes('navy')) return 'sailor'
+  if (s.includes('dino') || s.includes('frog') || s.includes('green') || s.includes('hood')) return 'dino'
+  return 'base'
+}
+
+export function resolveFlatOutfitEntry(petId: PetId, outfitId?: string): FlatOutfitEntry {
+  const list = getFlatOutfits(petId)
+  return list.find((e) => e.id === outfitId) || list[0]!
+}
+
+export function resolvePetStandeeUrls(
+  petId: PetId,
+  equippedSetId = 'base',
+): { flatStandeeUrl: string; outfitImageUrl: string; fallbackImageUrl: string } {
   const catalog = window.__EGGBABE_CATALOG__ || window.EGGBABE_CATALOG
   const petCfg = catalog?.pets?.[petId]
   const baseRel = petCfg?.textures?.base || `assets/shared/png/${petId}_base.png`
+  const flatStandeeUrl = resolveSharedAsset(`assets/shared/png/meadow/${petId}_flat_standee.png`)
   const fallbackImageUrl = resolveSharedAsset(baseRel)
   if (!equippedSetId || equippedSetId === 'base' || equippedSetId === 'none') {
-    return { outfitImageUrl: fallbackImageUrl, fallbackImageUrl }
+    return { flatStandeeUrl, outfitImageUrl: fallbackImageUrl, fallbackImageUrl }
   }
   const items: any[] = Array.isArray(petCfg?.items) ? petCfg.items : []
   const hit = items.find((item) => item && item.id === equippedSetId)
   if (hit && typeof hit.tex === 'string' && hit.tex) {
-    return { outfitImageUrl: resolveSharedAsset(hit.tex), fallbackImageUrl }
+    return { flatStandeeUrl, outfitImageUrl: resolveSharedAsset(hit.tex), fallbackImageUrl }
   }
-  return { outfitImageUrl: fallbackImageUrl, fallbackImageUrl }
+  return { flatStandeeUrl, outfitImageUrl: fallbackImageUrl, fallbackImageUrl }
 }
 
 function getTodayFallback(): string {
   const now = new Date(Date.now() + 8 * 3600 * 1000)
   return now.toISOString().slice(0, 10)
+}
+
+function resolveTimeOfDay(rawParam: string | null): TimeOfDay {
+  const p = String(rawParam || '').toLowerCase()
+  if (p === 'night') return 'night'
+  if (p === 'dusk' || p === 'sunset') return 'dusk'
+  if (p === 'day' || p === 'morning' || p === 'noon') return 'day'
+  const hour = new Date().getHours()
+  if (hour >= 19 || hour < 6) return 'night'
+  if (hour >= 16 && hour < 19) return 'dusk'
+  return 'day'
 }
 
 function loadLatestStore(): { api: EggBabeStoreApi | null; adapter: any; store: any } {
@@ -141,7 +258,11 @@ export function readHostContext(): HostContext {
   const petName =
     store?.pets?.[petId]?.name || (petId === 'yutu' ? '玉兔' : '锦鲤')
   const equippedSetId = String(qs.get('set') || store?.pets?.[petId]?.equippedSetId || 'base')
-  const { outfitImageUrl, fallbackImageUrl } = resolveOutfitUrls(petId, equippedSetId)
+  const { flatStandeeUrl, outfitImageUrl, fallbackImageUrl } = resolvePetStandeeUrls(
+    petId,
+    equippedSetId,
+  )
+  const timeOfDay = resolveTimeOfDay(qs.get('period') || qs.get('time'))
   const todayKey = api ? api.getUtc8DateKey() : getTodayFallback()
   const dailyCap = api?.DAILY_MINIGAME_STAR_CAP ?? DEFAULT_CAP
   const dailyEarned = Number(store?.companion?.dailyMiniGameStars?.[todayKey] || 0)
@@ -151,8 +272,10 @@ export function readHostContext(): HostContext {
     petId,
     petName,
     equippedSetId,
+    flatStandeeUrl,
     outfitImageUrl,
     fallbackImageUrl,
+    timeOfDay,
     starBalance,
     sfxOn,
     dailyEarned,
@@ -297,6 +420,93 @@ export function syncSfxPreference(on: boolean) {
   }
   store.settings.sfxOn = Boolean(on)
   adapter.setJSON(api.STORAGE_KEY, store)
+}
+
+export function sendMeadowPostcard(payload: {
+  petId: PetId
+  setId: string
+  title: string
+  text: string
+  snapshotDataUrl: string
+}) {
+  const { api, adapter, store } = loadLatestStore()
+  const dateText = api ? api.getUtc8DateKey() : getTodayFallback()
+  const card = {
+    id: `pc_meadow_${Date.now()}`,
+    petId: payload.petId,
+    outfitId: payload.setId || 'base',
+    setId: payload.setId || 'base',
+    sceneId: 'bg_meadow_3d',
+    title: payload.title,
+    text: payload.text,
+    dateText,
+    snapshotDataUrl: payload.snapshotDataUrl,
+    createdAt: new Date().toISOString(),
+  }
+
+  if (api && adapter && store) {
+    if (!Array.isArray(store.postcards)) store.postcards = []
+    store.postcards.unshift(card)
+    store.postcards = store.postcards.slice(0, 60)
+    adapter.setJSON(api.STORAGE_KEY, store)
+  }
+
+  if (window.parent && window.parent !== window) {
+    try {
+      window.parent.postMessage(
+        {
+          type: 'eggbabe:meadow-postcard',
+          postcard: card,
+        },
+        '*',
+      )
+    } catch {
+      /* ignore cross-origin */
+    }
+  }
+  return card
+}
+
+export function unlockMeadowKeepsake(keepsakeId: string, landmarkName: string): {
+  alreadyOwned: boolean
+} {
+  const { api, adapter, store } = loadLatestStore()
+  let alreadyOwned = false
+  if (api && adapter && store) {
+    if (!store.curioCabinet || typeof store.curioCabinet !== 'object') {
+      store.curioCabinet = { unlockedIds: [], shelfSlots: [], unlockedMeta: {} }
+    }
+    if (!Array.isArray(store.curioCabinet.unlockedIds)) {
+      store.curioCabinet.unlockedIds = []
+    }
+    alreadyOwned = store.curioCabinet.unlockedIds.includes(keepsakeId)
+    if (!alreadyOwned) {
+      store.curioCabinet.unlockedIds.unshift(keepsakeId)
+      if (!store.curioCabinet.unlockedMeta) store.curioCabinet.unlockedMeta = {}
+      store.curioCabinet.unlockedMeta[keepsakeId] = {
+        unlockedAt: new Date().toISOString(),
+        source: 'meadow_roam',
+        isNew: true,
+      }
+      adapter.setJSON(api.STORAGE_KEY, store)
+    }
+  }
+
+  if (window.parent && window.parent !== window) {
+    try {
+      window.parent.postMessage(
+        {
+          type: 'eggbabe:meadow-keepsake',
+          keepsakeId,
+          landmarkName,
+        },
+        '*',
+      )
+    } catch {
+      /* ignore cross-origin */
+    }
+  }
+  return { alreadyOwned }
 }
 
 export function requestReturnRoom() {

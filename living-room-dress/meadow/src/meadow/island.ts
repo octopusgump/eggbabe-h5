@@ -14,7 +14,8 @@ import {
   riverClosest,
   type LevelId,
 } from './levels'
-import { clay, felt, iceRink, oakWood, snowTrim } from './materials'
+import { clay, felt, flatMat, iceRink, oakWood, snowTrim } from './materials'
+import { INK_ID } from './look/lookConfig'
 import { ribbonMesh } from './ribbon'
 
 const ICE_BASE = 0xc3e4ec
@@ -126,12 +127,9 @@ function addSnowBumpers(island: THREE.Group, level: LevelId): THREE.Group[] {
   const cfg = levelConfig(level)
   const groups: THREE.Group[] = []
   const snowMat = snowTrim(0xfffdf8, 0xe8f2f5, 1)
-  const bandMat = new THREE.MeshStandardMaterial({
-    color: 0xf6cf5c,
+  const bandMat = flatMat(0xf6cf5c, INK_ID.bumper, {
     emissive: 0xeab738,
-    emissiveIntensity: 0.22,
-    roughness: 0.4,
-    metalness: 0.08,
+    emissiveIntensity: 0.18,
   })
   const capMat = oakWood(0xc69868, 1)
 
@@ -301,12 +299,9 @@ function addWater(island: THREE.Group) {
   const last = RIVER[RIVER.length - 1]
   samples.push([last[0], last[1]])
 
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x7ebbc4,
-    roughness: 0.16,
-    metalness: 0.08,
+  const waterMat = flatMat(0x88bcc6, INK_ID.water, {
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.92,
   })
 
   let run: [number, number][] = []
