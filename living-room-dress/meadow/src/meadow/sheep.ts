@@ -9,7 +9,8 @@ import {
   slopeDrift,
   type LevelId,
 } from './levels'
-import { blobShadow, clay, felt } from './materials'
+import { blobShadow, clay, felt, flatMat } from './materials'
+import { INK_ID } from './look/lookConfig'
 import { assignSinglePenSpot, herdTarget, hitsFence, penIndexAt } from './pen'
 import { bounceInArena, computeGoldenJuke } from './physics'
 
@@ -162,10 +163,7 @@ export function createSheep(kindOrGolden: SheepKind | boolean = 'white'): SheepS
   headPivot.add(bang)
 
   if (isGolden) {
-    const crownMat = new THREE.MeshStandardMaterial({
-      color: 0xffd75e,
-      roughness: 0.3,
-      metalness: 0.24,
+    const crownMat = flatMat(0xffd75e, INK_ID.sheepAccent, {
       emissive: 0xebb020,
       emissiveIntensity: 0.18,
     })

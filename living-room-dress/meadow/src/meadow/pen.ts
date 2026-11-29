@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { GATE_BACK_Z, GATE_HALF_W, GATE_MOUTH_Z, hitsFence } from './bounds'
 import { type LevelId } from './levels'
-import { ceramic, clay, felt, oakWood, snowTrim, strawPad } from './materials'
+import { ceramic, clay, felt, flatMat, oakWood, snowTrim, strawPad } from './materials'
+import type { FlatSurfaceMaterial } from './look/flatSurfaceMaterial'
+import { INK_ID } from './look/lookConfig'
 
 export { hitsFence }
 
@@ -60,15 +62,13 @@ function picket(parent: THREE.Group, x: number, z: number, tall = false) {
 }
 
 /** Cute sculpted golden lantern gate totem flanking the single entrance */
-function addGatePillar(parent: THREE.Group, x: number, z: number): THREE.MeshStandardMaterial {
+function addGatePillar(parent: THREE.Group, x: number, z: number): FlatSurfaceMaterial {
   const pillar = new THREE.Group()
   const base = new THREE.Mesh(
     new THREE.CylinderGeometry(0.24, 0.28, 0.56, 12),
     oakWood(0xb88958, 1),
   )
   base.position.y = 0.28
-  base.castShadow = true
-  base.receiveShadow = true
   pillar.add(base)
 
   const snowCap = new THREE.Mesh(
@@ -78,16 +78,13 @@ function addGatePillar(parent: THREE.Group, x: number, z: number): THREE.MeshSta
   snowCap.position.y = 0.58
   pillar.add(snowCap)
 
-  const orbMat = new THREE.MeshStandardMaterial({
-    color: 0xffe48a,
+  const orbMat = flatMat(0xffe48a, INK_ID.penLantern, {
     emissive: 0xffc84a,
     emissiveIntensity: 0.45,
-    roughness: 0.35,
-    metalness: 0.05,
+    unlit: true,
   })
   const orb = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), orbMat)
   orb.position.y = 0.78
-  orb.castShadow = true
   pillar.add(orb)
 
   pillar.position.set(x, 0, z)
@@ -149,7 +146,7 @@ export type PenRig = {
   root: THREE.Group
   groups: THREE.Group[]
   shake: number[]
-  lanternMats: THREE.MeshStandardMaterial[]
+  lanternMats: FlatSurfaceMaterial[]
   lanternFlash: number
   dangerFlash: number
   starTier: number

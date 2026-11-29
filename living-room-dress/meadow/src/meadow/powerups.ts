@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { groundHeight, hitsWater, resolveCircleObstacles, type LevelId } from './levels'
-import { clay, oakWood } from './materials'
+import { clay, flatMat, oakWood } from './materials'
+import { INK_ID } from './look/lookConfig'
 
 export type BellPowerupRig = {
   group: THREE.Group
@@ -31,19 +32,13 @@ export function createBellPowerup(): BellPowerupRig {
   const bellMesh = new THREE.Group()
   group.add(bellMesh)
 
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xffd75e,
+  const goldMat = flatMat(0xffd75e, INK_ID.powerup, {
     emissive: 0xe6a11c,
-    emissiveIntensity: 0.42,
-    roughness: 0.28,
-    metalness: 0.48,
+    emissiveIntensity: 0.32,
   })
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: 0xffe896,
+  const rimMat = flatMat(0xffe896, INK_ID.powerup, {
     emissive: 0xf4b628,
-    emissiveIntensity: 0.35,
-    roughness: 0.25,
-    metalness: 0.55,
+    emissiveIntensity: 0.26,
   })
 
   // Sculpted bell dome + flared lip

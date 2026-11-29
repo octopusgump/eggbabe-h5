@@ -1,8 +1,16 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { moveHerder } from './bounds'
 import { LEVEL_COUNT, ROUND_SECONDS } from './constants'
+import { EyeCamController, type CameraMode } from './eyecam'
+import {
+  SEASON_PALETTES,
+  TIME_PALETTES,
+  type LookPresetId,
+  type SeasonId,
+  type TimeOfDay,
+} from './look/lookConfig'
+import { PaperCompositePass } from './look/paperCompositePass'
 import {
   buzz,
   flyStarsToHud,
@@ -69,8 +77,13 @@ import {
   createHerder,
   orientHerderToCamera,
   resetHerder,
+  setHerderFlatOutfit,
+  setHerderStandeeStyle,
   stepHerder as playHerder,
+  switchHerderPet,
+  triggerHerderHappy,
   type HerderState,
+  type StandeeStyle,
 } from './herder'
 import {
   checkBellPickup,
@@ -88,7 +101,18 @@ import {
   stepSheep,
   type SheepState,
 } from './sheep'
-import { readHostContext, settleMeadowRound, type HostContext } from './storeBridge'
+import {
+  getFlatOutfits,
+  mapIndoorSetToFlatOutfit,
+  readHostContext,
+  resolveFlatOutfitEntry,
+  resolvePetStandeeUrls,
+  sendMeadowPostcard,
+  settleMeadowRound,
+  unlockMeadowKeepsake,
+  type HostContext,
+  type PetId,
+} from './storeBridge'
 import {
   clearTrails,
   spawnIceSpray,
@@ -97,7 +121,17 @@ import {
   spawnTwinSkidMarks,
   stepTrails,
 } from './trails'
-import { createTrees, stepTrees } from './trees'
+import { createTrees, setTreesSeason, stepTrees } from './trees'
+import {
+  boostBoat,
+  boostWindmill,
+  createLittleCityVillage,
+  setVillageSeason,
+  stepLittleCityVillage,
+  VILLAGE_LANDMARKS,
+  type VillageLandmark,
+  type VillageRig,
+} from './village'
 
 const CAM_POS = new THREE.Vector3(3.6, 15.2, 16.4)
 const LOOK = new THREE.Vector3(0, -0.1, 0.25)
@@ -110,6 +144,32 @@ const STICK_MAX_OFFSET = 36
 const FEVER_DURATION = 4.5
 const RUSH_SECONDS = 8
 const BEST_STARS_KEY = 'eggbabe_meadow_best_stars_v1'
+const PREFS_KEY = 'eggbabe_meadow_prefs_v1'
+
+type MeadowPrefs = {
+  lookPreset?: LookPresetId
+  standeeStyle?: StandeeStyle
+  season?: SeasonId
+  flatOutfitByPet?: Partial<Record<PetId, string>>
+}
+
+function loadPrefs(): MeadowPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY)
+    const parsed = raw ? JSON.parse(raw) : {}
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function savePrefs(prefs: MeadowPrefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+  } catch {
+    /* ignore */
+  }
+}
 
 function loadBestStars(): Record<string, number> {
   try {
@@ -131,12 +191,16 @@ function saveBestStars(map: Record<string, number>) {
 
 export class MeadowApp {
   private renderer: THREE.WebGLRenderer
+  private paperPass: PaperCompositePass
+  private eyeCam: EyeCamController
   private scene: THREE.Scene
   private camera: THREE.OrthographicCamera
   private controls: OrbitControls
   private sheep: SheepState[] = []
   private herder: HerderState
   private skater: SkaterState = createSkaterState()
+  private freeRoam = false
+  private elapsedTime = 0
   private herdRange: {
     group: THREE.Group
     fillMat: THREE.MeshBasicMaterial
@@ -144,6 +208,7 @@ export class MeadowApp {
   }
   private bell: BellPowerupRig
   private clouds: THREE.Group
+  private village: VillageRig
   private pens: PenRig
   private islandRig: IslandRig | null = null
   private trees: THREE.Group | null = null
@@ -160,6 +225,14 @@ export class MeadowApp {
   private shownSecond = ROUND_SECONDS
   private hostCtx: HostContext
   private bestStars: Record<string, number> = loadBestStars()
+  private prefs: MeadowPrefs = loadPrefs()
+  private season: SeasonId = 'summer'
+  private flatOutfitByPet: Record<PetId, string> = { yutu: 'base', koi: 'base' }
+  private activeLandmark: VillageLandmark | null = null
+  private toastTimer = 0
+  private landmarkPromptEl: HTMLButtonElement | null = null
+  private roamToastEl: HTMLElement | null = null
+  private photoFlashEl: HTMLElement | null = null
 
   // Live scoring, star rank-up, Fever, Rush & Billiard Strike juice
   private penOccupancy = [0]
@@ -252,8 +325,22 @@ export class MeadowApp {
     this.pauseModalEl = document.getElementById('pause-modal')
     this.standaloneStarEl = document.getElementById('standalone-star-pill')
     this.levelButtons = document.querySelectorAll<HTMLButtonElement>('[data-level-pick]')
+    this.landmarkPromptEl = document.getElementById('landmark-prompt') as HTMLButtonElement | null
+    this.roamToastEl = document.getElementById('roam-toast')
+    this.photoFlashEl = document.getElementById('photo-flash')
 
-    // Optional ?level=1..6 query param (plus ?bell=1 / ?rush=1 preview helpers for verification)
+    // Restore saved M1 preferences, then allow URL query params to override cleanly
+    let initialLook: LookPresetId = this.prefs.lookPreset || 'hybrid'
+    let initialCam: CameraMode = 'iso'
+    let initialStandee: StandeeStyle = this.prefs.standeeStyle || 'flat'
+    this.season = this.prefs.season || 'summer'
+    const mappedFlat = mapIndoorSetToFlatOutfit(this.hostCtx.petId, this.hostCtx.equippedSetId)
+    this.flatOutfitByPet = {
+      yutu: this.prefs.flatOutfitByPet?.yutu || (this.hostCtx.petId === 'yutu' ? mappedFlat : 'base'),
+      koi: this.prefs.flatOutfitByPet?.koi || (this.hostCtx.petId === 'koi' ? mappedFlat : 'base'),
+    }
+    let customStartPos: [number, number] | null = null
+
     try {
       const qs = new URLSearchParams(window.location.search)
       const qLvl = Number(qs.get('level'))
@@ -262,29 +349,46 @@ export class MeadowApp {
       }
       this.previewBell = qs.get('bell') === '1'
       this.previewRush = qs.get('rush') === '1'
+      if (qs.get('mode') === 'roam') this.freeRoam = true
+      const qLook = qs.get('look')
+      if (qLook === 'hybrid' || qLook === 'littlecity' || qLook === 'sokpop') {
+        initialLook = qLook
+      }
+      const qSeason = qs.get('season')
+      if (qSeason === 'spring' || qSeason === 'summer' || qSeason === 'autumn' || qSeason === 'winter') {
+        this.season = qSeason
+      }
+      const qOutfit = qs.get('outfit')
+      if (qOutfit) {
+        this.flatOutfitByPet[this.hostCtx.petId] = qOutfit
+        initialStandee = 'flat'
+      }
+      if (qs.get('cam') === 'fly') initialCam = 'fly'
+      if (qs.get('standee') === 'outfit') initialStandee = 'outfit'
+      else if (qs.get('standee') === 'flat') initialStandee = 'flat'
+      const qPos = qs.get('pos')
+      if (qPos && qPos.includes(',')) {
+        const [px, pz] = qPos.split(',').map(Number)
+        if (Number.isFinite(px) && Number.isFinite(pz)) {
+          customStartPos = [clamp(px, -7, 7), clamp(pz, -7, 7)]
+        }
+      }
     } catch {
       /* ignore */
     }
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      alpha: true,
+      antialias: false,
+      alpha: false,
+      preserveDrawingBuffer: true,
     })
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
-    this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    this.renderer.shadowMap.enabled = false
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 0.96
-    this.renderer.setClearColor(0x000000, 0)
+    this.renderer.toneMapping = THREE.NoToneMapping
 
     this.scene = new THREE.Scene()
-    const pmrem = new THREE.PMREMGenerator(this.renderer)
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    this.scene.environment = envTex
-    this.scene.environmentIntensity = 0.3
-    pmrem.dispose()
 
     this.camera = new THREE.OrthographicCamera(-9.5, 9.5, 10, -10, 0.1, 90)
     this.camera.position.copy(CAM_POS)
@@ -300,53 +404,57 @@ export class MeadowApp {
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.08
     this.controls.enablePan = false
-    this.controls.enableRotate = false
+    this.controls.enableRotate = true
     this.controls.zoomSpeed = 0.55
-    this.controls.minZoom = 0.82
-    this.controls.maxZoom = 1.55
-    this.controls.minAzimuthAngle = this.homeAzimuth - 0.18
-    this.controls.maxAzimuthAngle = this.homeAzimuth + 0.18
-    this.controls.minPolarAngle = this.homePolar - 0.08
-    this.controls.maxPolarAngle = this.homePolar + 0.32
-    this.controls.update()
 
-    const hemi = new THREE.HemisphereLight(0xfffaf0, 0x9ec0c7, 0.68)
-    this.scene.add(hemi)
+    this.eyeCam = new EyeCamController(
+      this.camera,
+      this.controls,
+      canvas,
+      CAM_POS,
+      LOOK,
+      this.homePolar,
+      this.homeAzimuth,
+    )
+    this.eyeCam.configureOrbitLimits(this.freeRoam)
 
-    const sun = new THREE.DirectionalLight(0xffedc6, 1.26)
-    sun.position.set(-10, 17, 6.5)
-    sun.castShadow = true
-    sun.shadow.mapSize.set(1024, 1024)
-    sun.shadow.bias = -0.0005
-    sun.shadow.normalBias = 0.02
-    sun.shadow.radius = 3.2
-    const span = 15
-    sun.shadow.camera.near = 2
-    sun.shadow.camera.far = 42
-    sun.shadow.camera.left = -span
-    sun.shadow.camera.right = span
-    sun.shadow.camera.top = span
-    sun.shadow.camera.bottom = -span
-    this.scene.add(sun)
-
-    const rim = new THREE.DirectionalLight(0xe5f5fa, 0.32)
-    rim.position.set(12, 9, -10)
-    this.scene.add(rim)
+    this.paperPass = new PaperCompositePass(
+      this.renderer,
+      Math.max(2, canvas.clientWidth),
+      Math.max(2, canvas.clientHeight),
+    )
+    this.paperPass.setPreset(initialLook)
+    this.paperPass.setTimeOfDay(this.hostCtx.timeOfDay)
+    this.paperPass.setSeason(this.season)
 
     this.clouds = createFeltClouds()
     this.scene.add(this.clouds)
+
+    this.village = createLittleCityVillage(this.season)
+    this.scene.add(this.village.root)
 
     this.mountTerrain()
     this.pens = createCornerPens()
     this.scene.add(this.pens.root)
     this.rebuildSheep()
 
+    const initialFlatEntry = resolveFlatOutfitEntry(
+      this.hostCtx.petId,
+      this.flatOutfitByPet[this.hostCtx.petId],
+    )
     this.herder = createHerder(
       this.hostCtx.petId,
+      initialFlatEntry,
       this.hostCtx.outfitImageUrl,
       this.hostCtx.fallbackImageUrl,
+      initialStandee,
     )
-    this.placeHerderHome()
+    if (customStartPos) {
+      const [cx, cz] = customStartPos
+      this.herder.group.position.set(cx, groundHeight(this.level, cx, cz), cz)
+    } else {
+      this.placeHerderHome()
+    }
     this.scene.add(this.herder.group)
 
     this.herdRange = createHerdRange(SHEEP_FEAR)
@@ -364,6 +472,11 @@ export class MeadowApp {
       this.triggerFinalRush()
     }
 
+    if (initialCam === 'fly') {
+      this.eyeCam.setMode('fly', this.freeRoam, this.herder.group.position)
+    }
+    document.body.classList.toggle('is-roam-mode', this.freeRoam)
+
     this.paintHostMeta()
     this.bindUnifiedStick()
     this.bindDashButton()
@@ -373,6 +486,16 @@ export class MeadowApp {
     this.updateNotice()
     this.updateHud()
     window.addEventListener('resize', () => this.resize())
+  }
+
+  private persistPrefs() {
+    this.prefs = {
+      lookPreset: this.paperPass.getPreset(),
+      standeeStyle: this.herder.standeeStyle,
+      season: this.season,
+      flatOutfitByPet: { ...this.flatOutfitByPet },
+    }
+    savePrefs(this.prefs)
   }
 
   private paintHostMeta() {
@@ -399,7 +522,7 @@ export class MeadowApp {
       disposeGeometries(this.trees)
     }
     this.islandRig = createIsland(this.level)
-    this.trees = createTrees(this.level)
+    this.trees = createTrees(this.level, this.season)
     this.scene.add(this.islandRig.root)
     this.scene.add(this.trees)
   }
@@ -471,7 +594,7 @@ export class MeadowApp {
   }
 
   private projectToScreen(wx: number, wy: number, wz: number): { x: number; y: number } {
-    const v = new THREE.Vector3(wx, wy, wz).project(this.camera)
+    const v = new THREE.Vector3(wx, wy, wz).project(this.eyeCam.activeCamera)
     const w = this.canvas.clientWidth || window.innerWidth
     const h = this.canvas.clientHeight || window.innerHeight
     return {
@@ -595,6 +718,7 @@ export class MeadowApp {
     if (!ok) return
     playDash()
     buzz(14)
+    triggerHerderHappy(this.herder, 0.75)
     const pos = this.herder.group.position
     spawnIceSpray(
       this.scene,
@@ -634,7 +758,7 @@ export class MeadowApp {
   private screenInputToWorld(ix: number, iy: number): { x: number; z: number } {
     const mag = Math.hypot(ix, iy)
     if (mag < 0.05) return { x: 0, z: 0 }
-    const e = this.camera.matrixWorld.elements
+    const e = this.eyeCam.activeCamera.matrixWorld.elements
     const rightX = e[0]
     const rightZ = e[2]
     const fwdX = -e[8]
@@ -697,6 +821,11 @@ export class MeadowApp {
 
   private updateNotice() {
     if (!this.noticeEl) return
+    if (this.freeRoam) {
+      this.noticeEl.textContent = '自由逛岛中：拖拽 360° 旋转 · 摇杆/WASD 陪伙伴漫步小岛'
+      this.noticeEl.classList.toggle('is-hidden', this.started || this.paused)
+      return
+    }
     const cfg = levelConfig(this.level)
     this.noticeEl.textContent = cfg.hint
     this.noticeEl.classList.toggle('is-hidden', this.started || this.over || this.paused)
@@ -817,7 +946,7 @@ export class MeadowApp {
     pos.z = next.z
     pos.y = groundHeight(this.level, pos.x, pos.z)
 
-    const e = this.camera.matrixWorld.elements
+    const e = this.eyeCam.activeCamera.matrixWorld.elements
     const rightX = e[0]
     const rightZ = e[2]
     const rlen = Math.hypot(rightX, rightZ) || 1
@@ -826,6 +955,8 @@ export class MeadowApp {
     const speedRatio = Math.min(1, res.speed / DEFAULT_SKATER_PARAMS.maxSpeed)
     playHerder(this.herder, dt, {
       speedRatio,
+      velX: this.skater.vx,
+      velZ: this.skater.vz,
       screenVelX,
       skidIntensity: res.skidIntensity,
       dashing: res.dashing,
@@ -1025,6 +1156,8 @@ export class MeadowApp {
     const h = this.canvas.clientHeight
     if (w === 0 || h === 0) return
     this.renderer.setSize(w, h, false)
+    this.paperPass.resize(w, h)
+    this.eyeCam.resize(w, h)
     const aspect = w / h
     const minHalfW = 9.4
     const minHalfH = aspect >= 1 ? 9.5 : 10.6
@@ -1037,6 +1170,294 @@ export class MeadowApp {
     this.camera.bottom = -halfH
     this.camera.zoom = zoom
     this.camera.updateProjectionMatrix()
+  }
+
+  public isFreeRoam(): boolean {
+    return this.freeRoam
+  }
+
+  public setFreeRoam(roam: boolean) {
+    if (this.freeRoam === roam) return
+    this.freeRoam = roam
+    document.body.classList.toggle('is-roam-mode', roam)
+    this.eyeCam.configureOrbitLimits(roam)
+    if (roam) {
+      this.over = false
+      this.paused = false
+      if (this.resultModalEl) {
+        this.resultModalEl.hidden = true
+        this.resultModalEl.setAttribute('aria-hidden', 'true')
+      }
+      if (this.noticeEl) {
+        this.noticeEl.textContent = '自由逛岛中：拖拽可 360° 旋转，点「穿越漫游」贴近伙伴漫步小岛'
+        this.noticeEl.classList.remove('is-hidden')
+      }
+    } else {
+      this.eyeCam.setMode('iso', false, this.herder.group.position)
+      this.eyeCam.resetHome(false)
+      this.restart()
+    }
+    this.updateHud()
+  }
+
+  public getCameraMode(): CameraMode {
+    return this.eyeCam.mode
+  }
+
+  public setCameraMode(mode: CameraMode) {
+    this.eyeCam.setMode(mode, this.freeRoam, this.herder.group.position)
+  }
+
+  public getLookPreset(): LookPresetId {
+    return this.paperPass.getPreset()
+  }
+
+  public setLookPreset(preset: LookPresetId) {
+    this.paperPass.setPreset(preset)
+    this.persistPrefs()
+  }
+
+  public getTimeOfDay(): TimeOfDay {
+    return this.paperPass.getTimeOfDay()
+  }
+
+  public setTimeOfDay(tod: TimeOfDay) {
+    this.paperPass.setTimeOfDay(tod)
+  }
+
+  public getSeason(): SeasonId {
+    return this.season
+  }
+
+  public setSeason(season: SeasonId) {
+    this.season = season
+    this.paperPass.setSeason(season)
+    setVillageSeason(this.village, season)
+    setTreesSeason(this.trees, season)
+    this.persistPrefs()
+    this.showRoamToast(`已切换至 ${SEASON_PALETTES[season].label}季绘本色调`)
+  }
+
+  public getStandeeStyle(): StandeeStyle {
+    return this.herder.standeeStyle
+  }
+
+  public toggleStandeeStyle(): StandeeStyle {
+    const next: StandeeStyle = this.herder.standeeStyle === 'flat' ? 'outfit' : 'flat'
+    setHerderStandeeStyle(this.herder, next)
+    this.persistPrefs()
+    return next
+  }
+
+  public getFlatOutfitLabel(): string {
+    const entry = resolveFlatOutfitEntry(this.herder.petId, this.flatOutfitByPet[this.herder.petId])
+    return entry.label
+  }
+
+  public cycleFlatOutfit(): string {
+    const pet = this.herder.petId
+    const list = getFlatOutfits(pet)
+    const curId = this.flatOutfitByPet[pet] || 'base'
+    const idx = Math.max(0, list.findIndex((o) => o.id === curId))
+    const next = list[(idx + 1) % list.length]!
+    this.flatOutfitByPet[pet] = next.id
+    setHerderFlatOutfit(this.herder, next)
+    triggerHerderHappy(this.herder, 0.9)
+    this.persistPrefs()
+    this.showRoamToast(`换上手绘穿搭：${next.label}`)
+    return next.label
+  }
+
+  public getPetId(): PetId {
+    return this.herder.petId
+  }
+
+  public togglePet(): PetId {
+    const next: PetId = this.herder.petId === 'yutu' ? 'koi' : 'yutu'
+    const urls = resolvePetStandeeUrls(next, next === this.hostCtx.petId ? this.hostCtx.equippedSetId : 'base')
+    const flatEntry = resolveFlatOutfitEntry(next, this.flatOutfitByPet[next])
+    switchHerderPet(this.herder, next, flatEntry, urls.outfitImageUrl, urls.fallbackImageUrl)
+    if (this.petBadgeEl) {
+      this.petBadgeEl.textContent = next === 'yutu' ? '玉兔' : '锦鲤'
+    }
+    return next
+  }
+
+  private showRoamToast(message: string, duration = 2.8) {
+    if (!this.roamToastEl) return
+    this.roamToastEl.textContent = message
+    this.roamToastEl.hidden = false
+    this.roamToastEl.classList.add('is-visible')
+    this.toastTimer = duration
+  }
+
+  private updateLandmarkProximity() {
+    if (!this.landmarkPromptEl) return
+    if (!this.freeRoam || this.paused || this.over) {
+      this.activeLandmark = null
+      this.landmarkPromptEl.hidden = true
+      return
+    }
+    const px = this.herder.group.position.x
+    const pz = this.herder.group.position.z
+    let closest: VillageLandmark | null = null
+    let bestD = Infinity
+    for (const lm of VILLAGE_LANDMARKS) {
+      const d = Math.hypot(px - lm.x, pz - lm.z)
+      if (d <= lm.radius && d < bestD) {
+        bestD = d
+        closest = lm
+      }
+    }
+    this.activeLandmark = closest
+    if (closest) {
+      this.landmarkPromptEl.textContent = closest.actionLabel
+      this.landmarkPromptEl.hidden = false
+    } else {
+      this.landmarkPromptEl.hidden = true
+    }
+  }
+
+  public triggerActiveLandmark() {
+    const lm = this.activeLandmark
+    if (!lm) return
+    unlockSound()
+    triggerHerderHappy(this.herder, 1.4)
+    const pos = this.herder.group.position
+    const sp = this.projectToScreen(pos.x, pos.y + 1.5, pos.z)
+
+    if (lm.id === 'cottage') {
+      const otherPet = this.herder.petId === 'yutu' ? '锦鲤' : '玉兔'
+      const lines =
+        this.herder.petId === 'yutu'
+          ? [
+              `${otherPet}从阁楼小窗探出头：「茶壶刚烧热，逛完小岛回来喝一杯呀～」`,
+              `${otherPet}挥挥鱼鳍：「今天风好轻，记得帮我拍张灯塔明信片！」`,
+              `${otherPet}：「烟囱正冒着暖烟呢，把今天的好心情也收进来吧。」`,
+            ]
+          : [
+              `${otherPet}竖起长耳朵：「小炉子烤了热乎乎的小饼干，回来分你一半！」`,
+              `${otherPet}从窗边挥爪：「今天的云像刚洗过的羊毛，慢悠悠逛完再回家～」`,
+              `${otherPet}：「刚整理完多宝格，在风车和码头捡到的小物都可以摆进去哦！」`,
+            ]
+      const msg = lines[Math.floor(Math.random() * lines.length)]!
+      playBellPickup()
+      spawnPenBurst(this.scene, pos.x, pos.y, pos.z, false)
+      popAtScreen(sp.x, sp.y, '🏠 咚咚咚～', 'normal')
+      this.showRoamToast(msg, 4.0)
+      return
+    }
+
+    if (lm.id === 'windmill') {
+      boostWindmill(this.village, 3.0)
+      playBoostWhoosh()
+      spawnPenBurst(this.scene, pos.x, pos.y, pos.z, true)
+      popAtScreen(sp.x, sp.y, '🌀 呼呼——风车转起来啦！', 'combo')
+      if (lm.keepsakeId) {
+        const { alreadyOwned } = unlockMeadowKeepsake(lm.keepsakeId, lm.name)
+        this.showRoamToast(
+          alreadyOwned
+            ? '🌀 风车迎风呼呼转动！多宝格里的「纸风车」也在跟着轻转呢'
+            : '✨ 拾取「纸风车」！已自动送进室内多宝收藏格',
+          3.6,
+        )
+      }
+      return
+    }
+
+    if (lm.id === 'lighthouse') {
+      this.takeScenicPostcard('红白灯塔 · 绘本明信片')
+      return
+    }
+
+    if (lm.id === 'pier') {
+      boostBoat(this.village, 2.6)
+      playBellPickup()
+      spawnPenBurst(this.scene, pos.x, pos.y, pos.z, false)
+      popAtScreen(sp.x, sp.y, '⛵ 岸边漂来一只折纸船！', 'normal')
+      if (lm.keepsakeId) {
+        const { alreadyOwned } = unlockMeadowKeepsake(lm.keepsakeId, lm.name)
+        this.showRoamToast(
+          alreadyOwned
+            ? '⛵ 小帆船在浪纹里轻晃～「折纸船」已经安稳摆在多宝格里啦'
+            : '✨ 拾取「折纸船」！已自动送进室内多宝收藏格',
+          3.6,
+        )
+      }
+      return
+    }
+
+    if (lm.id === 'well') {
+      playBellPickup()
+      spawnPenBurst(this.scene, pos.x, pos.y, pos.z, true)
+      popAtScreen(sp.x, sp.y, '🌸 井边飘落淡淡桂花香', 'gold')
+      if (lm.keepsakeId) {
+        const { alreadyOwned } = unlockMeadowKeepsake(lm.keepsakeId, lm.name)
+        this.showRoamToast(
+          alreadyOwned
+            ? '🌸 微风拂过花亭，多宝格里的「桂花枝」透着温柔香气'
+            : '✨ 拾取「桂花枝」！已自动送进室内多宝收藏格',
+          3.6,
+        )
+      }
+    }
+  }
+
+  public takeScenicPostcard(customTitle?: string) {
+    unlockSound()
+    triggerHerderHappy(this.herder, 1.35)
+    // Ensure latest crisp frame is rendered right before snapshot capture
+    orientHerderToCamera(this.herder, this.eyeCam.activeCamera)
+    this.paperPass.render(this.scene, this.eyeCam.activeCamera, this.elapsedTime)
+
+    let snapshotDataUrl = ''
+    try {
+      // Scale down neatly to 640px wide JPEG for instant storage & silky indoor wall display
+      const src = this.canvas
+      const out = document.createElement('canvas')
+      const targetW = Math.min(640, src.width || 640)
+      const targetH = Math.max(240, Math.round(targetW * ((src.height || 400) / Math.max(1, src.width || 640))))
+      out.width = targetW
+      out.height = targetH
+      const ctx = out.getContext('2d')
+      if (ctx) {
+        ctx.drawImage(src, 0, 0, targetW, targetH)
+        snapshotDataUrl = out.toDataURL('image/jpeg', 0.84)
+      } else {
+        snapshotDataUrl = src.toDataURL('image/jpeg', 0.82)
+      }
+    } catch {
+      snapshotDataUrl = ''
+    }
+
+    // Subtle polaroid shutter flash
+    if (this.photoFlashEl) {
+      this.photoFlashEl.classList.remove('is-flash')
+      void this.photoFlashEl.offsetWidth
+      this.photoFlashEl.classList.add('is-flash')
+    }
+
+    const petName = this.herder.petId === 'yutu' ? '玉兔' : '锦鲤'
+    const seasonLabel = SEASON_PALETTES[this.season].label
+    const outfitLabel =
+      this.herder.standeeStyle === 'flat' ? this.getFlatOutfitLabel() : '室内穿搭'
+    const title = customTitle || `${seasonLabel} · 蛋宝宝浮岛绘本`
+    const text = `${petName}穿着「${outfitLabel}」在浮岛村落散步时，给你寄回了一张新鲜出炉的手绘明信片。`
+
+    sendMeadowPostcard({
+      petId: this.herder.petId,
+      setId: this.herder.petId === this.hostCtx.petId ? this.hostCtx.equippedSetId : 'base',
+      title,
+      text,
+      snapshotDataUrl,
+    })
+
+    playStarRankUp(3)
+    buzz([12, 24, 14])
+    const pos = this.herder.group.position
+    const sp = this.projectToScreen(pos.x, pos.y + 1.5, pos.z)
+    popAtScreen(sp.x, sp.y, '📷 咔嚓！已寄回信箱', 'gold')
+    this.showRoamToast('📮 手绘明信片已寄回室内信箱并挂上墙面相框！', 3.8)
   }
 
   restart() {
@@ -1224,7 +1645,7 @@ export class MeadowApp {
       if (this.hitstopTimer > 0) {
         this.hitstopTimer = Math.max(0, this.hitstopTimer - dt)
       } else if (!this.over) {
-        if (this.started) {
+        if (this.started && !this.freeRoam) {
           this.remaining = Math.max(0, this.remaining - dt)
           stepBgm(dt, true, this.rushTriggered || this.remaining <= RUSH_SECONDS)
 
@@ -1255,6 +1676,7 @@ export class MeadowApp {
         // Check Golden Herder Bell pickup -> 4.5s Golden Bell Fever!
         if (checkBellPickup(this.bell, hx, hz)) {
           this.feverTimer = FEVER_DURATION
+          triggerHerderHappy(this.herder, 1.4)
           playBellPickup()
           buzz([18, 25, 18])
           const gy = groundHeight(this.level, hx, hz)
@@ -1361,6 +1783,7 @@ export class MeadowApp {
             this.cameraShake = Math.max(this.cameraShake, 0.22)
             buzz([30, 40, 30])
           } else if (event?.kind === 'penned') {
+            triggerHerderHappy(this.herder, event.isGolden ? 1.45 : 0.95)
             const delta = computeGateScoreDelta(
               event.isGolden,
               this.rushTriggered,
@@ -1426,7 +1849,7 @@ export class MeadowApp {
           playBaa('idle')
           this.baaWait = 3.2 + Math.random() * 3.4
         }
-        if (this.started && (this.remaining <= 0 || this.pennedCount() === this.goalSheepCount())) {
+        if (!this.freeRoam && this.started && (this.remaining <= 0 || this.pennedCount() === this.goalSheepCount())) {
           this.displayedScore = this.roundScore
           this.finish()
         } else {
@@ -1438,21 +1861,36 @@ export class MeadowApp {
       stepTrails(dt)
     }
 
+    if (this.toastTimer > 0) {
+      this.toastTimer = Math.max(0, this.toastTimer - dt)
+      if (this.toastTimer === 0 && this.roamToastEl) {
+        this.roamToastEl.classList.remove('is-visible')
+        this.roamToastEl.hidden = true
+      }
+    }
+    this.updateLandmarkProximity()
+
+    this.elapsedTime += dt
+    const pal = TIME_PALETTES[this.paperPass.getTimeOfDay()]
+    stepLittleCityVillage(this.village, dt, this.elapsedTime, pal.lampGlow)
     if (this.cameraShake > 0.002) {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 1.1)
-      this.controls.target.set(
-        LOOK.x + (Math.random() - 0.5) * this.cameraShake,
-        LOOK.y + (Math.random() - 0.5) * this.cameraShake * 0.5,
-        LOOK.z + (Math.random() - 0.5) * this.cameraShake,
-      )
     } else {
-      this.controls.target.copy(LOOK)
+      this.cameraShake = 0
     }
 
-    this.herdRange.group.visible = !this.over
-    this.controls.update()
-    orientHerderToCamera(this.herder, this.camera)
-    this.renderer.render(this.scene, this.camera)
+    const moving = Math.hypot(this.skater.vx, this.skater.vz) > 0.35
+    this.eyeCam.update(
+      dt,
+      this.herder.group.position,
+      this.herder.headingYaw,
+      moving,
+      this.cameraShake,
+    )
+
+    this.herdRange.group.visible = !this.over && !this.freeRoam
+    orientHerderToCamera(this.herder, this.eyeCam.activeCamera)
+    this.paperPass.render(this.scene, this.eyeCam.activeCamera, this.elapsedTime)
   }
 }
 

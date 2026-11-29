@@ -10,8 +10,8 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <script src="../../cross-end-store.js"></script>
     <script src="../../catalog-snapshot.js"></script>
-    <script type="module" crossorigin src="./assets/index-NEMuP52k.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-QFZ78EsG.css">
+    <script type="module" crossorigin src="./assets/index-UtsKcw9f.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D-8zy2Xh.css">
   </head>
   <body>
     <div id="stage">
@@ -75,6 +75,28 @@
       <!-- 开局轻引导（置于顶部 HUD 下方，不遮挡浮岛） -->
       <div id="ready-notice" class="eb-inline-notice" role="status" aria-live="polite">
         方向键/摇杆滑行 · 把自由滑溜的小羊铲进下方大门
+      </div>
+
+      <!-- 拍立得快门白闪 & 自由逛岛反馈条 -->
+      <div id="photo-flash" class="photo-flash" aria-hidden="true"></div>
+      <div id="roam-toast" class="roam-toast" role="status" aria-live="polite" hidden></div>
+      <button type="button" id="landmark-prompt" class="landmark-prompt" hidden>🏠 敲敲小屋门</button>
+
+      <!-- 左下轻量 3D 探索控制胶囊：自由逛岛 / 穿越漫游 / 切宠 / 穿搭 / 季节 / 画风 / 昼夜 -->
+      <div class="roam-dock" aria-label="3D 视角与画风控制">
+        <div class="roam-dock__row">
+          <button type="button" id="btn-toggle-roam" class="eb-pill-btn">🗺️ 自由逛岛</button>
+          <button type="button" id="btn-toggle-cam" class="eb-pill-btn">🚀 穿越漫游</button>
+          <button type="button" id="btn-toggle-pet" class="eb-pill-btn eb-pill-btn--subtle">🐰 玉兔</button>
+          <button type="button" id="btn-take-postcard" class="eb-pill-btn eb-pill-btn--photo">📷 明信片</button>
+        </div>
+        <div class="roam-dock__row">
+          <button type="button" id="btn-cycle-outfit" class="eb-pill-btn eb-pill-btn--subtle">👗 素体</button>
+          <button type="button" id="btn-toggle-standee" class="eb-pill-btn eb-pill-btn--subtle">🖼️ 手绘立牌</button>
+          <button type="button" id="btn-cycle-season" class="eb-pill-btn eb-pill-btn--subtle">🌿 夏</button>
+          <button type="button" id="btn-cycle-look" class="eb-pill-btn eb-pill-btn--subtle">✨ 淡线融合</button>
+          <button type="button" id="btn-cycle-time" class="eb-pill-btn eb-pill-btn--subtle">☀️ 白天</button>
+        </div>
       </div>
 
       <!-- 右下统一操控簇：滑冲按钮 + 键鼠/触控联动可视滑杆 -->

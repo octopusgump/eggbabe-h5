@@ -933,3 +933,170 @@ body.is-embedded .eb-inline-notice {
   color: #6B5741;
   font-size: 13px;
 }
+
+/* 左下 3D 探索、视角、画风与挂件轻量胶囊组 */
+.roam-dock {
+  position: absolute;
+  left: 14px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: none;
+  max-width: calc(100vw - 188px);
+}
+
+.roam-dock__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.eb-pill-btn {
+  pointer-events: auto;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--eb-radius-pill);
+  border: 1px solid var(--eb-oak-border);
+  background: var(--eb-cream-glass);
+  color: var(--eb-ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: var(--eb-shadow-raised);
+  transition: transform 140ms ease-out, background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.eb-pill-btn:active {
+  transform: scale(0.95);
+}
+
+.eb-pill-btn.is-active {
+  background: var(--eb-ink);
+  color: var(--eb-canvas);
+  border-color: var(--eb-ink);
+}
+
+.eb-pill-btn--subtle {
+  font-weight: 500;
+  color: #4D4338;
+}
+
+/* 自由逛岛模式下隐藏倒计时与得分条，只保留清爽风景 */
+body.is-roam-mode #time-pill,
+body.is-roam-mode #score-pill,
+body.is-roam-mode #count-pill {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
+}
+
+@media (max-width: 480px) {
+  .roam-dock {
+    left: 10px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 166px);
+  }
+  .eb-pill-btn {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 11px;
+  }
+}
+
+.eb-pill-btn--photo {
+  background: linear-gradient(180deg, #FFF7DC 0%, #F7DF95 100%);
+  border-color: rgba(206, 152, 34, 0.65);
+  color: #5C3D0C;
+}
+
+/* 地标近距离交互气泡按钮（自由逛岛时自动浮现） */
+.landmark-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 12;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(90, 68, 45, 0.28);
+  background: rgba(255, 250, 238, 0.96);
+  color: #3B2E22;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 10px 24px rgba(58, 42, 24, 0.2), 0 0 0 3px rgba(255, 244, 210, 0.45);
+  cursor: pointer;
+  animation: landmark-float 2.2s ease-in-out infinite;
+}
+
+.landmark-prompt:active {
+  transform: translateX(-50%) scale(0.95);
+}
+
+@keyframes landmark-float {
+  0%, 100% { transform: translate(-50%, 0); }
+  50% { transform: translate(-50%, -4px); }
+}
+
+/* 自由逛岛轻反馈条（对话 / 拾取收藏品 / 寄出明信片） */
+.roam-toast {
+  position: absolute;
+  left: 50%;
+  top: 64px;
+  transform: translateX(-50%);
+  z-index: 14;
+  max-width: min(88vw, 380px);
+  padding: 9px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(164, 134, 98, 0.34);
+  background: rgba(255, 251, 242, 0.95);
+  color: #463829;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: center;
+  box-shadow: 0 10px 26px rgba(56, 40, 24, 0.16);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+
+.roam-toast.is-visible {
+  opacity: 1;
+}
+
+/* 拍明信片快门瞬闪 */
+.photo-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: #FFFDF7;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.photo-flash.is-flash {
+  animation: photo-shutter-flash 420ms ease-out forwards;
+}
+
+@keyframes photo-shutter-flash {
+  0% { opacity: 0.82; }
+  100% { opacity: 0; }
+}
+
+body.is-clean-shot .eb-topbar,
+body.is-clean-shot #hud,
+body.is-clean-shot .fab-rail,
+body.is-clean-shot .eb-inline-notice,
+body.is-clean-shot .roam-dock,
+body.is-clean-shot .controls-dock,
+body.is-clean-shot .landmark-prompt,
+body.is-clean-shot .roam-toast {
+  display: none !important;
+}
